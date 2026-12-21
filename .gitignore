@@ -1,0 +1,26 @@
+# Local credentials and environment settings
+.aws/
+.env
+.env.*
+!.env.example
+
+# C++ / CMake build outputs
+build/
+cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.exe
+
+# Generated video output and temporary files
+output/
+tmp/
+*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db
