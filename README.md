@@ -4,7 +4,7 @@ A C++20 project for learning concurrency, networking, scheduling, and fault tole
 
 ## Current status
 
-**Phase 1 started.** The CLI converts one whole video to 640×360 H.264 using FFmpeg and copies the first audio stream when present. Splitting, merging, and configurable encoding settings are still pending.
+**Phase 1 started.** The CLI converts one whole video to H.264 at a selectable resolution using FFmpeg and copies the first audio stream when present. Splitting, merging, and other configurable encoding settings are still pending.
 
 The first milestone is a `video-client encode` command that uses FFmpeg to split, encode, and merge an MP4 on one machine. The [development plan](PLAN.md) covers the design and completion checks for all ten phases.
 
@@ -41,7 +41,21 @@ Use an existing input file and output directory. Quote paths containing spaces.
 The output must have a `.mp4` extension. Success returns `0`; invalid arguments,
 FFmpeg errors, and publication errors return `1`. FFmpeg progress appears in the
 terminal. Audio is copied, so its codec must be compatible with MP4. Video-only
-input is supported. Scaling is fixed at 640×360 and may distort other aspect ratios.
+input is supported.
+
+Add `--resolution 360p`, `--resolution 720p`, or `--resolution 1080p` to select
+maximum dimensions of 640×360, 1280×720, or 1920×1080 respectively. The default is
+360p. Options may appear in either order after the input path. Unknown options,
+missing values, and duplicate options are rejected before FFmpeg starts.
+
+```bash
+./build/video-client encode tmp/sample.mp4 --resolution 720p --output tmp/result-720p.mp4
+```
+
+Scaling preserves display proportions and fits the video inside the selected box,
+with even dimensions for the yuv420p pixel format. For example, at 720p a square
+video becomes 720×720; a 16:9 video becomes 1280×720. Smaller videos may be upscaled;
+this increases dimensions but does not recover missing detail.
 
 The Ubuntu / WSL implementation uses `posix_spawnp()` to start FFmpeg without a
 shell and `waitpid()` to inspect its result. A private temporary directory beside
