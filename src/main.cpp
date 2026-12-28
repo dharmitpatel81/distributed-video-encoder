@@ -35,6 +35,7 @@ struct EncodeOptions {
     fs::path input;
     fs::path output;
     Resolution resolution{640, 360};
+    std::string encoder = "libx264";
     std::optional<int> chunk_duration;
 };
 
@@ -46,12 +47,13 @@ EncodeOptions parse_options(int argc, char* argv[]) {
     options.input = argv[2];
     bool output_seen = false;
     bool resolution_seen = false;
+    bool codec_seen = false;
 
-    // Options follow the input path, but can appear in either order.
+    // Options follow the input path, but can appear in any order.
     // Reject duplicates rather than silently replacing a user's earlier choice.
     for (int index = 3; index < argc; index += 2) {
         const std::string_view flag{argv[index]};
-        if (flag != "--output" && flag != "--resolution" && flag != "--chunk-duration") {
+        if (flag != "--output" && flag != "--resolution" && flag != "--chunk-duration" && flag != "--codec") {
             throw std::runtime_error("Unknown option: " + std::string{flag});
         }
         if (index + 1 >= argc || std::string_view{argv[index + 1]}.empty() ||
@@ -66,6 +68,15 @@ EncodeOptions parse_options(int argc, char* argv[]) {
             if (resolution_seen) throw std::runtime_error("Duplicate --resolution option.");
             options.resolution = parse_resolution(argv[index + 1]);
             resolution_seen = true;
+        } else if (flag == "--codec") {
+            if (codec_seen) throw std::runtime_error("Duplicate --codec option.");
+            if (std::string_view{argv[index + 1]} != "h264") {
+                throw std::runtime_error("Unsupported codec. Choose h264.");
+            }
+            // The public codec name describes the format; FFmpeg needs the
+            // specific encoder implementation. Only H.264 is supported in Phase 1.
+            options.encoder = "libx264";
+            codec_seen = true;
         } else {
             if (options.chunk_duration) {
                 throw std::runtime_error("Duplicate --chunk-duration option.");
@@ -157,7 +168,7 @@ void run_ffmpeg(std::vector<std::string> arguments) {
 // Audio stays on its original continuous timeline instead of being cut and
 // concatenated at every video boundary. This avoids repeated audio packet offsets.
 void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
-                   const std::string& scale_filter, int seconds) {
+                   const std::string& scale_filter, int seconds, const std::string& encoder) {
     const auto chunks_directory = temporary.directory() / "chunks";
     fs::create_directory(chunks_directory);
     run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
@@ -184,7 +195,7 @@ void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
         const std::string name = "part-" + std::to_string(index) + ".mp4";
         std::cout << "Encoding chunk " << index + 1 << " of " << chunks.size() << std::endl;
         run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", chunks[index].string(),
-                    "-map", "0:v:0", "-vf", scale_filter, "-c:v", "libx264",
+                    "-map", "0:v:0", "-vf", scale_filter, "-c:v", encoder,
                     "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "medium",
                     "-fps_mode", "passthrough",
                     (temporary.directory() / name).string()});
@@ -200,7 +211,7 @@ void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
 }
 
 void encode(const fs::path& input, const fs::path& output, Resolution resolution,
-            std::optional<int> chunk_duration) {
+            std::optional<int> chunk_duration, const std::string& encoder) {
     if (!fs::is_regular_file(input)) {
         throw std::runtime_error("Input must be an existing regular file");
     }
@@ -224,11 +235,11 @@ void encode(const fs::path& input, const fs::path& output, Resolution resolution
 
     TemporaryOutput temporary(output.parent_path());
     if (chunk_duration) {
-        encode_chunks(input, temporary, scale_filter, *chunk_duration);
+        encode_chunks(input, temporary, scale_filter, *chunk_duration, encoder);
     } else {
         run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
                 "-map", "0:v:0", "-map", "0:a:0?",
-                "-vf", scale_filter, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-vf", scale_filter, "-c:v", encoder, "-pix_fmt", "yuv420p",
                 "-crf", "23", "-preset", "medium", "-c:a", "copy",
                 temporary.file().string()});
     }
@@ -245,9 +256,10 @@ int main(int argc, char* argv[]) {
     if (argc == 1 || (argc == 2 && std::string_view{argv[1]} == "--help")) {
         std::cout << "Distributed Video Encoder\n"
                   << "Usage: video-client --help\n"
-                  << "       video-client encode <input-path> --output <output.mp4> [--resolution 360p|720p|1080p] [--chunk-duration seconds]\n\n"
+                  << "       video-client encode <input-path> --output <output.mp4> [--resolution 360p|720p|1080p] [--chunk-duration seconds] [--codec h264]\n\n"
                   << "Encodes H.264 within the selected resolution (default: 360p), preserving proportions.\n"
                   << "Optional chunk duration targets keyframe boundaries; chunks encode sequentially.\n"
+                  << "Codec: h264 (default and currently the only supported codec).\n"
                   << "Copies audio when present.\n"
                   << "The output directory must exist; existing files are never overwritten.\n";
         return 0;
@@ -259,7 +271,7 @@ int main(int argc, char* argv[]) {
     try {
         const auto options = parse_options(argc, argv);
         // Absolute paths prevent filenames beginning with '-' from becoming options.
-        encode(fs::absolute(options.input), fs::absolute(options.output), options.resolution, options.chunk_duration);
+        encode(fs::absolute(options.input), fs::absolute(options.output), options.resolution, options.chunk_duration, options.encoder);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Error: " << error.what() << '\n';
