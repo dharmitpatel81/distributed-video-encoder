@@ -1,3 +1,96 @@
+# Distributed Video Encoder
+
+A C++20 project for learning concurrency and distributed systems by building a
+video encoding pipeline. FFmpeg handles media processing; the application manages
+inputs, chunk ordering, subprocesses, and output publication.
+
+## Current status
+
+**Phase 1 is implemented and validated on sample media.** The encoder runs locally
+and processes chunks sequentially. Parallel encoding, networked workers, and
+failure recovery are planned; the current application is not yet distributed.
+
+## Features
+
+- Whole-video encoding or optional sequential chunk encoding.
+- H.264 video with 360p, 720p, or 1080p bounding dimensions, preserving proportions.
+- Original audio copying and support for video-only input.
+- Input validation, subprocess error handling, and temporary-file cleanup.
+- Output publication after success, without overwriting existing files.
+
+## Quick start
+
+On Ubuntu / WSL, install the dependencies:
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake ffmpeg python3
+```
+
+From the repository root, configure and build:
+
+```bash
+cmake -S . -B build
+cmake --build build
+./build/video-client --help
+```
+
+Provide an existing input video, replacing `input.mp4` with its path:
+
+```bash
+mkdir -p output
+./build/video-client encode input.mp4 \
+  --codec h264 --resolution 720p --chunk-duration 10 \
+  --output output/result.mp4
+```
+
+Quote paths containing spaces. The output directory must exist, and the output
+filename must end in `.mp4`. Choose a new filename for each run; existing outputs
+are never overwritten.
+
+Omit `--chunk-duration` to encode the whole video. Defaults are H.264 and 360p.
+Chunk duration is a positive whole number of seconds and is a target: available
+keyframes determine actual split boundaries.
+
+## Local workflow
+
+```text
+Input video → Split video at keyframes → Encode chunks sequentially
+            → Merge video in order + copy original audio → Publish final output
+```
+
+Each job uses a private temporary directory. Handled failures stop processing and
+trigger cleanup; the requested output is published only after successful processing.
+
+## Testing
+
+After building, run the integration suite:
+
+```bash
+python3 tests/test_chunk_encoding.py
+```
+
+The suite generates temporary sample media and checks output properties, audio
+preservation, CLI validation, overwrite protection, and cleanup after injected
+encoding and merge failures.
+
+Inspect an output with:
+
+```bash
+ffprobe -v error \
+  -show_entries stream=codec_type,codec_name,width,height,duration \
+  -of json output/result.mp4
+```
+
+## Documentation
+
+- [Setup, command options, and verification](docs/setup.md)
+- [Architecture, roadmap, and completion criteria](PLAN.md)
+- [Phase-wise learning and interview notes](docs/README.md)
+- [Phase 1 concepts, decisions, and test findings](docs/phase-01-local-encoder.md)
+
+## Progress
+
 - [x] Define the [architecture and development plan](PLAN.md).
 - [x] Document [setup, usage, and verification](docs/setup.md).
 - [x] Organize [phase-wise revision and interview notes](docs/README.md).
@@ -11,3 +104,15 @@
 - [ ] Phase 8 — [Worker failure and retries](docs/phase-08-failure-recovery.md).
 - [ ] Phase 9 — [Performance benchmarking](docs/phase-09-benchmarking.md).
 - [ ] Phase 10 — [Raft consensus](docs/phase-10-raft-consensus.md).
+
+## Known limitations
+
+- H.264 is the only supported output video codec. Copied audio must be compatible
+  with MP4.
+- Validation mainly covers constant-frame-rate MP4 samples starting at zero.
+  Variable frame rates and unusual stream offsets need further validation.
+- Resolution settings may upscale smaller inputs without adding detail.
+- Output publication requires hard-link support on the destination filesystem.
+- Cancellation and power-loss durability are not implemented. Forced termination
+  can leave temporary files behind.
+- No chunk concurrency, distributed workers, or automatic retries are implemented yet.
