@@ -84,6 +84,39 @@ class ChunkEncodingTests(unittest.TestCase):
             encode(source, 'single-chunk.mp4', ['--chunk-duration', '60'])
             encode(source, 'whole.mp4', [])
 
+            # Verify the public codec option in both execution paths, while
+            # earlier checks continue covering commands that omit the option.
+            for name, extra in (
+                ('explicit-whole.mp4', []),
+                ('explicit-chunks.mp4', ['--chunk-duration', '2']),
+            ):
+                explicit, _ = encode(source, name, ['--codec', 'h264', *extra])
+                probe = subprocess.run([
+                    'ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                    '-show_entries', 'stream=codec_name', '-of', 'json',
+                    str(explicit),
+                ], capture_output=True, text=True, check=True)
+                self.assertEqual(
+                    json.loads(probe.stdout)['streams'][0]['codec_name'],
+                    'h264',
+                )
+
+            for extra, message in (
+                (['--codec', 'av1'], 'Unsupported codec'),
+                (['--codec'], 'Missing value for --codec'),
+                (['--codec', ''], 'Missing value for --codec'),
+                (['--codec', '--resolution', '720p'],
+                 'Missing value for --codec'),
+                (['--codec', 'h264', '--codec', 'h264'],
+                 'Duplicate --codec'),
+            ):
+                with self.subTest(codec_arguments=extra):
+                    failed, result = encode(
+                        source, 'codec-error.mp4', extra, False,
+                    )
+                    self.assertIn(message, result.stderr)
+                    self.assertFalse(failed.exists())
+
             # Inject failures after splitting and during merging. The wrapper writes
             # a partial output first, exercising cleanup of actual temporary files.
             real_ffmpeg = shutil.which('ffmpeg')

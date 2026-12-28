@@ -115,3 +115,17 @@ python3 tests/test_chunk_encoding.py
 Tests generate their own temporary media and check chunk count, frame count,
 resolution, duration, audio packet/timestamp preservation, video-only input,
 argument errors, overwrite protection, and cleanup after injected encode/merge failures.
+
+## Select the video codec
+
+`--codec h264` explicitly selects H.264 through FFmpeg's `libx264` encoder.
+H.264 remains the default when the option is omitted and is the only supported
+codec in Phase 1. This applies to both whole-video and chunked encoding.
+Unsupported names, missing values, and duplicate `--codec` options are rejected
+before FFmpeg starts.
+
+```bash
+./build/video-client encode tmp/split-demo/source.mp4 \
+  --codec h264 --resolution 720p --chunk-duration 10 \
+  --output tmp/codec-h264-result.mp4
+```
