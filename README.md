@@ -4,7 +4,7 @@ A C++20 project for learning concurrency, networking, scheduling, and fault tole
 
 ## Current status
 
-**Phase 1 started.** The CLI converts one whole video to H.264 at a selectable resolution using FFmpeg and copies the first audio stream when present. Splitting, merging, and other configurable encoding settings are still pending.
+**Phase 1 started.** The CLI converts one whole video to H.264 at a selectable resolution using FFmpeg and copies the first audio stream when present. Optional sequential chunk encoding is available. Parallel workers and configurable codec settings remain future work.
 
 The first milestone is a `video-client encode` command that uses FFmpeg to split, encode, and merge an MP4 on one machine. The [development plan](PLAN.md) covers the design and completion checks for all ten phases.
 
@@ -83,3 +83,35 @@ To review the code, read `main()` (arguments), `encode()` (conversion workflow),
 - [ ] Phase 10 — Raft consensus
 
 Update **Current status** when work moves to a new phase. Check off each phase once its completion check in the development plan passes.
+
+## Encode in sequential chunks
+
+```bash
+./build/video-client encode tmp/split-demo/source.mp4 \
+  --resolution 720p --chunk-duration 10 --output tmp/chunked-result.mp4
+```
+
+`--chunk-duration` accepts a positive whole number of seconds. Omitting it keeps
+whole-video encoding. Splitting copies video at available keyframes, so actual
+chunk lengths can differ from the requested target. No fixed 30-fps timestamp
+tolerance is applied to arbitrary inputs.
+
+The program sorts numbered chunks, encodes each in sequence, and writes an ordered
+concat manifest. The merge copies the original audio once, rather than splitting
+and rejoining audio packets. This avoids repeated audio boundary adjustments.
+Video-only files are supported. Temporary chunks and manifests are removed on
+success or handled failure; only a successful merge is published.
+
+Current validation covers constant-frame-rate, zero-start MP4 samples. Variable
+frame rates, unusual timestamps, and audio/video start offsets need further
+validation before treating this as a general-purpose production media pipeline.
+
+Run integration checks (requires Python 3, FFmpeg, and a built client):
+
+```bash
+python3 tests/test_chunk_encoding.py
+```
+
+Tests generate their own temporary media and check chunk count, frame count,
+resolution, duration, audio packet/timestamp preservation, video-only input,
+argument errors, overwrite protection, and cleanup after injected encode/merge failures.

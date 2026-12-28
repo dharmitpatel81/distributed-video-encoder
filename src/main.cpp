@@ -1,3 +1,7 @@
+#include <algorithm>
+#include <charconv>
+#include <fstream>
+#include <optional>
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
@@ -31,6 +35,7 @@ struct EncodeOptions {
     fs::path input;
     fs::path output;
     Resolution resolution{640, 360};
+    std::optional<int> chunk_duration;
 };
 
 EncodeOptions parse_options(int argc, char* argv[]) {
@@ -46,7 +51,7 @@ EncodeOptions parse_options(int argc, char* argv[]) {
     // Reject duplicates rather than silently replacing a user's earlier choice.
     for (int index = 3; index < argc; index += 2) {
         const std::string_view flag{argv[index]};
-        if (flag != "--output" && flag != "--resolution") {
+        if (flag != "--output" && flag != "--resolution" && flag != "--chunk-duration") {
             throw std::runtime_error("Unknown option: " + std::string{flag});
         }
         if (index + 1 >= argc || std::string_view{argv[index + 1]}.empty() ||
@@ -57,10 +62,21 @@ EncodeOptions parse_options(int argc, char* argv[]) {
             if (output_seen) throw std::runtime_error("Duplicate --output option.");
             options.output = argv[index + 1];
             output_seen = true;
-        } else {
+        } else if (flag == "--resolution") {
             if (resolution_seen) throw std::runtime_error("Duplicate --resolution option.");
             options.resolution = parse_resolution(argv[index + 1]);
             resolution_seen = true;
+        } else {
+            if (options.chunk_duration) {
+                throw std::runtime_error("Duplicate --chunk-duration option.");
+            }
+            const std::string_view value{argv[index + 1]};
+            int seconds = 0;
+            const auto result = std::from_chars(value.data(), value.data() + value.size(), seconds);
+            if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || seconds <= 0) {
+                throw std::runtime_error("Chunk duration must be a positive whole number of seconds.");
+            }
+            options.chunk_duration = seconds;
         }
     }
     if (!output_seen) throw std::runtime_error("Missing required --output option.");
@@ -93,6 +109,8 @@ public:
                       << error.message() << '\n';
         }
     }
+
+    const fs::path& directory() const { return directory_; }
 
     fs::path file() const { return directory_ / "encoded.mp4"; }
 
@@ -136,7 +154,53 @@ void run_ffmpeg(std::vector<std::string> arguments) {
     }
 }
 
-void encode(const fs::path& input, const fs::path& output, Resolution resolution) {
+// Audio stays on its original continuous timeline instead of being cut and
+// concatenated at every video boundary. This avoids repeated audio packet offsets.
+void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
+                   const std::string& scale_filter, int seconds) {
+    const auto chunks_directory = temporary.directory() / "chunks";
+    fs::create_directory(chunks_directory);
+    run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
+                "-map", "0:v:0", "-c", "copy", "-f", "segment",
+                "-segment_time", std::to_string(seconds), "-reset_timestamps", "1",
+                (chunks_directory / "%09d.mp4").string()});
+
+    std::vector<fs::path> chunks;
+    for (const auto& entry : fs::directory_iterator(chunks_directory)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".mp4") {
+            chunks.push_back(entry.path());
+        }
+    }
+    // Directory iteration has no guaranteed order. Fixed-width indexes preserve
+    // playback order even when filesystem entries arrive in a different order.
+    std::sort(chunks.begin(), chunks.end());
+    if (chunks.empty()) throw std::runtime_error("Splitting produced no video chunks.");
+
+    const auto list_path = temporary.directory() / "concat.txt";
+    std::ofstream list;
+    list.exceptions(std::ios::failbit | std::ios::badbit);
+    list.open(list_path);
+    for (std::size_t index = 0; index < chunks.size(); ++index) {
+        const std::string name = "part-" + std::to_string(index) + ".mp4";
+        std::cout << "Encoding chunk " << index + 1 << " of " << chunks.size() << std::endl;
+        run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", chunks[index].string(),
+                    "-map", "0:v:0", "-vf", scale_filter, "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "medium",
+                    "-fps_mode", "passthrough",
+                    (temporary.directory() / name).string()});
+        // Only generated relative names enter the concat file, so user paths
+        // containing spaces or quotes never require concat-specific escaping.
+        list << "file '" << name << "'\n";
+    }
+    list.close();  // Flush the complete ordered manifest before FFmpeg reads it.
+    run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-f", "concat", "-safe", "1",
+                "-i", list_path.string(), "-i", input.string(),
+                "-map", "0:v:0", "-map", "1:a:0?", "-c", "copy",
+                temporary.file().string()});
+}
+
+void encode(const fs::path& input, const fs::path& output, Resolution resolution,
+            std::optional<int> chunk_duration) {
     if (!fs::is_regular_file(input)) {
         throw std::runtime_error("Input must be an existing regular file");
     }
@@ -159,11 +223,15 @@ void encode(const fs::path& input, const fs::path& output, Resolution resolution
         ":force_original_aspect_ratio=decrease:force_divisible_by=2";
 
     TemporaryOutput temporary(output.parent_path());
-    run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
+    if (chunk_duration) {
+        encode_chunks(input, temporary, scale_filter, *chunk_duration);
+    } else {
+        run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
                 "-map", "0:v:0", "-map", "0:a:0?",
                 "-vf", scale_filter, "-c:v", "libx264", "-pix_fmt", "yuv420p",
                 "-crf", "23", "-preset", "medium", "-c:a", "copy",
                 temporary.file().string()});
+    }
 
     // A hard link publishes the completed file atomically and fails if the target
     // appeared during encoding. A normal rename could overwrite that new file.
@@ -177,8 +245,9 @@ int main(int argc, char* argv[]) {
     if (argc == 1 || (argc == 2 && std::string_view{argv[1]} == "--help")) {
         std::cout << "Distributed Video Encoder\n"
                   << "Usage: video-client --help\n"
-                  << "       video-client encode <input-path> --output <output.mp4> [--resolution 360p|720p|1080p]\n\n"
+                  << "       video-client encode <input-path> --output <output.mp4> [--resolution 360p|720p|1080p] [--chunk-duration seconds]\n\n"
                   << "Encodes H.264 within the selected resolution (default: 360p), preserving proportions.\n"
+                  << "Optional chunk duration targets keyframe boundaries; chunks encode sequentially.\n"
                   << "Copies audio when present.\n"
                   << "The output directory must exist; existing files are never overwritten.\n";
         return 0;
@@ -190,7 +259,7 @@ int main(int argc, char* argv[]) {
     try {
         const auto options = parse_options(argc, argv);
         // Absolute paths prevent filenames beginning with '-' from becoming options.
-        encode(fs::absolute(options.input), fs::absolute(options.output), options.resolution);
+        encode(fs::absolute(options.input), fs::absolute(options.output), options.resolution, options.chunk_duration);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Error: " << error.what() << '\n';
