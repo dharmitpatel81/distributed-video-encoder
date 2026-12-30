@@ -1,3 +1,5 @@
+#include "chunk_workers.h"
+#include <syncstream>
 #include <algorithm>
 #include <charconv>
 #include <fstream>
@@ -37,6 +39,7 @@ struct EncodeOptions {
     Resolution resolution{640, 360};
     std::string encoder = "libx264";
     std::optional<int> chunk_duration;
+    int threads = 1;
 };
 
 EncodeOptions parse_options(int argc, char* argv[]) {
@@ -48,12 +51,13 @@ EncodeOptions parse_options(int argc, char* argv[]) {
     bool output_seen = false;
     bool resolution_seen = false;
     bool codec_seen = false;
+    bool threads_seen = false;
 
     // Options follow the input path, but can appear in any order.
     // Reject duplicates rather than silently replacing a user's earlier choice.
     for (int index = 3; index < argc; index += 2) {
         const std::string_view flag{argv[index]};
-        if (flag != "--output" && flag != "--resolution" && flag != "--chunk-duration" && flag != "--codec") {
+        if (flag != "--output" && flag != "--resolution" && flag != "--chunk-duration" && flag != "--codec" && flag != "--threads") {
             throw std::runtime_error("Unknown option: " + std::string{flag});
         }
         if (index + 1 >= argc || std::string_view{argv[index + 1]}.empty() ||
@@ -77,6 +81,14 @@ EncodeOptions parse_options(int argc, char* argv[]) {
             // specific encoder implementation. Only H.264 is supported in Phase 1.
             options.encoder = "libx264";
             codec_seen = true;
+        } else if (flag == "--threads") {
+            if (threads_seen) throw std::runtime_error("Duplicate --threads option.");
+            const std::string_view value{argv[index + 1]};
+            const auto result = std::from_chars(value.data(), value.data() + value.size(), options.threads);
+            if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || options.threads <= 0) {
+                throw std::runtime_error("Threads must be a positive whole number.");
+            }
+            threads_seen = true;
         } else {
             if (options.chunk_duration) {
                 throw std::runtime_error("Duplicate --chunk-duration option.");
@@ -91,6 +103,9 @@ EncodeOptions parse_options(int argc, char* argv[]) {
         }
     }
     if (!output_seen) throw std::runtime_error("Missing required --output option.");
+    if (options.threads > 1 && !options.chunk_duration) {
+        throw std::runtime_error("--threads greater than 1 requires --chunk-duration.");
+    }
     return options;
 }
 
@@ -168,7 +183,7 @@ void run_ffmpeg(std::vector<std::string> arguments) {
 // Audio stays on its original continuous timeline instead of being cut and
 // concatenated at every video boundary. This avoids repeated audio packet offsets.
 void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
-                   const std::string& scale_filter, int seconds, const std::string& encoder) {
+                   const std::string& scale_filter, int seconds, const std::string& encoder, int threads) {
     const auto chunks_directory = temporary.directory() / "chunks";
     fs::create_directory(chunks_directory);
     run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
@@ -187,18 +202,24 @@ void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
     std::sort(chunks.begin(), chunks.end());
     if (chunks.empty()) throw std::runtime_error("Splitting produced no video chunks.");
 
+    run_chunk_workers(chunks.size(), threads, [&](std::size_t index) {
+        const std::string name = "part-" + std::to_string(index) + ".mp4";
+        std::osyncstream(std::cout) << "Encoding chunk " << index + 1 << " of " << chunks.size() << std::endl;
+        run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", chunks[index].string(),
+                    "-map", "0:v:0", "-vf", scale_filter, "-c:v", encoder,
+                    "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "medium",
+                    "-fps_mode", "passthrough",
+                    (temporary.directory() / name).string()});
+    });
+
+    // Workers have all joined successfully. Build playback order independently
+    // of completion order; each worker wrote a distinct indexed output file.
     const auto list_path = temporary.directory() / "concat.txt";
     std::ofstream list;
     list.exceptions(std::ios::failbit | std::ios::badbit);
     list.open(list_path);
     for (std::size_t index = 0; index < chunks.size(); ++index) {
         const std::string name = "part-" + std::to_string(index) + ".mp4";
-        std::cout << "Encoding chunk " << index + 1 << " of " << chunks.size() << std::endl;
-        run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", chunks[index].string(),
-                    "-map", "0:v:0", "-vf", scale_filter, "-c:v", encoder,
-                    "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "medium",
-                    "-fps_mode", "passthrough",
-                    (temporary.directory() / name).string()});
         // Only generated relative names enter the concat file, so user paths
         // containing spaces or quotes never require concat-specific escaping.
         list << "file '" << name << "'\n";
@@ -211,7 +232,7 @@ void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
 }
 
 void encode(const fs::path& input, const fs::path& output, Resolution resolution,
-            std::optional<int> chunk_duration, const std::string& encoder) {
+            std::optional<int> chunk_duration, const std::string& encoder, int threads) {
     if (!fs::is_regular_file(input)) {
         throw std::runtime_error("Input must be an existing regular file");
     }
@@ -235,7 +256,7 @@ void encode(const fs::path& input, const fs::path& output, Resolution resolution
 
     TemporaryOutput temporary(output.parent_path());
     if (chunk_duration) {
-        encode_chunks(input, temporary, scale_filter, *chunk_duration, encoder);
+        encode_chunks(input, temporary, scale_filter, *chunk_duration, encoder, threads);
     } else {
         run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
                 "-map", "0:v:0", "-map", "0:a:0?",
@@ -256,9 +277,9 @@ int main(int argc, char* argv[]) {
     if (argc == 1 || (argc == 2 && std::string_view{argv[1]} == "--help")) {
         std::cout << "Distributed Video Encoder\n"
                   << "Usage: video-client --help\n"
-                  << "       video-client encode <input-path> --output <output.mp4> [--resolution 360p|720p|1080p] [--chunk-duration seconds] [--codec h264]\n\n"
+                  << "       video-client encode <input-path> --output <output.mp4> [--resolution 360p|720p|1080p] [--chunk-duration seconds] [--codec h264] [--threads N]\n\n"
                   << "Encodes H.264 within the selected resolution (default: 360p), preserving proportions.\n"
-                  << "Optional chunk duration targets keyframe boundaries; chunks encode sequentially.\n"
+                  << "Optional chunk duration targets keyframe boundaries; worker count defaults to 1. Threads > 1 require chunking.\n"
                   << "Codec: h264 (default and currently the only supported codec).\n"
                   << "Copies audio when present.\n"
                   << "The output directory must exist; existing files are never overwritten.\n";
@@ -271,7 +292,7 @@ int main(int argc, char* argv[]) {
     try {
         const auto options = parse_options(argc, argv);
         // Absolute paths prevent filenames beginning with '-' from becoming options.
-        encode(fs::absolute(options.input), fs::absolute(options.output), options.resolution, options.chunk_duration, options.encoder);
+        encode(fs::absolute(options.input), fs::absolute(options.output), options.resolution, options.chunk_duration, options.encoder, options.threads);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Error: " << error.what() << '\n';
