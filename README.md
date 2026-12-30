@@ -6,13 +6,13 @@ inputs, chunk ordering, subprocesses, and output publication.
 
 ## Current status
 
-**Phase 1 is implemented and validated on sample media.** The encoder runs locally
-and processes chunks sequentially. Parallel encoding, networked workers, and
-failure recovery are planned; the current application is not yet distributed.
+**Phase 2 worker-pool implementation is available for review.** The encoder runs locally
+and supports sequential or concurrent chunk encoding. Networked workers and
+automatic retries are planned; the current application is not yet distributed.
 
 ## Features
 
-- Whole-video encoding or optional sequential chunk encoding.
+- Whole-video encoding or optional chunk encoding with bounded concurrency.
 - H.264 video with 360p, 720p, or 1080p bounding dimensions, preserving proportions.
 - Original audio copying and support for video-only input.
 - Input validation, subprocess error handling, and temporary-file cleanup.
@@ -49,13 +49,15 @@ filename must end in `.mp4`. Choose a new filename for each run; existing output
 are never overwritten.
 
 Omit `--chunk-duration` to encode the whole video. Defaults are H.264 and 360p.
+Add `--threads 2` with `--chunk-duration` to run up to two chunk encodes at once.
+The default worker count is 1; this does not control FFmpeg internal threads.
 Chunk duration is a positive whole number of seconds and is a target: available
 keyframes determine actual split boundaries.
 
 ## Local workflow
 
 ```text
-Input video → Split video at keyframes → Encode chunks sequentially
+Input video → Split video at keyframes → Encode chunks with bounded workers
             → Merge video in order + copy original audio → Publish final output
 ```
 
@@ -67,6 +69,7 @@ trigger cleanup; the requested output is published only after successful process
 After building, run the integration suite:
 
 ```bash
+ctest --test-dir build --output-on-failure
 python3 tests/test_chunk_encoding.py
 ```
 
@@ -115,4 +118,4 @@ ffprobe -v error \
 - Output publication requires hard-link support on the destination filesystem.
 - Cancellation and power-loss durability are not implemented. Forced termination
   can leave temporary files behind.
-- No chunk concurrency, distributed workers, or automatic retries are implemented yet.
+- Distributed workers and automatic retries are not implemented yet.

@@ -63,6 +63,39 @@ class ChunkEncodingTests(unittest.TestCase):
                 audio_hashes.append(json.loads(probe.stdout)['packets'])
             self.assertEqual(*audio_hashes)
 
+            # Completion order must not change frame order or audio packets.
+            parallel, _ = encode(source, 'parallel.mp4',
+                                 ['--chunk-duration', '2', '--threads', '2'])
+            probe = subprocess.run([
+                'ffprobe', '-v', 'error', '-select_streams', 'a:0',
+                '-show_packets', '-show_data_hash', 'sha256',
+                '-show_entries', 'packet=data_hash,pts,duration',
+                '-of', 'json', str(parallel),
+            ], check=True, capture_output=True, text=True)
+            self.assertEqual(audio_hashes[0],
+                             json.loads(probe.stdout)['packets'])
+            frame_hashes = []
+            for path in (output, parallel):
+                decoded = subprocess.run([
+                    'ffmpeg', '-v', 'error', '-i', str(path), '-map', '0:v:0',
+                    '-fps_mode', 'passthrough', '-f', 'framemd5', '-',
+                ], check=True, capture_output=True, text=True)
+                frame_hashes.append([
+                    line for line in decoded.stdout.splitlines()
+                    if line and not line.startswith('#')
+                ])
+            self.assertEqual(*frame_hashes)
+            encode(source, 'more-workers.mp4',
+                   ['--chunk-duration', '2', '--threads', '8'])
+            for extra in (
+                ['--threads', '0'], ['--threads', '-1'],
+                ['--threads', '1.5'], ['--threads'],
+                ['--threads', '2'],
+                ['--threads', '1', '--threads', '1'],
+            ):
+                failed, _ = encode(source, 'bad-threads.mp4', extra, False)
+                self.assertFalse(failed.exists())
+
             original = output.read_bytes()
             encode(source, 'chunked.mp4', ['--chunk-duration', '2'], False)
             self.assertEqual(output.read_bytes(), original)
@@ -139,7 +172,7 @@ class ChunkEncodingTests(unittest.TestCase):
                 failed = root / f'{stage}-failure.mp4'
                 result = subprocess.run([
                     str(CLIENT), 'encode', str(source), '--output', str(failed),
-                    '--chunk-duration', '2',
+                    '--chunk-duration', '2', '--threads', '2',
                 ], capture_output=True, text=True,
                     env={**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH']})
                 self.assertEqual(result.returncode, 1)

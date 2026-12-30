@@ -62,7 +62,7 @@ This step does not implement power-loss durability or cancellation handling.
 To review the code, read `main()` (arguments), `encode()` (conversion workflow),
 `run_ffmpeg()` (child process), then `TemporaryOutput` (scope-based cleanup).
 
-## Encode in sequential chunks
+## Encode in chunks
 
 ```bash
 ./build/video-client encode tmp/split-demo/source.mp4 \
@@ -74,7 +74,7 @@ whole-video encoding. Splitting copies video at available keyframes, so actual
 chunk lengths can differ from the requested target. No fixed 30-fps timestamp
 tolerance is applied to arbitrary inputs.
 
-The program sorts numbered chunks, encodes each in sequence, and writes an ordered
+The program sorts numbered chunks, encodes each with a bounded worker pool (one worker by default), and writes an ordered
 concat manifest. The merge copies the original audio once, rather than splitting
 and rejoining audio packets. This avoids repeated audio boundary adjustments.
 Video-only files are supported. Temporary chunks and manifests are removed on
@@ -107,3 +107,21 @@ before FFmpeg starts.
   --codec h264 --resolution 720p --chunk-duration 10 \
   --output tmp/codec-h264-result.mp4
 ```
+
+## Parallel chunk encoding
+
+```bash
+./build/video-client encode tmp/split-demo/source.mp4 \
+  --codec h264 --resolution 720p --chunk-duration 10 --threads 2 \
+  --output tmp/parallel-result.mp4
+ctest --test-dir build --output-on-failure
+```
+
+`--threads` must be a positive whole number. Values greater than one require
+`--chunk-duration`. Actual workers are capped by the number of chunks. This limits
+concurrent chunk processes, not FFmpeg's internal encoder threads. More workers
+can increase CPU and memory pressure; no speedup is promised.
+
+On failure, workers stop taking queued tasks. Tasks already assigned can finish,
+and all workers are joined before cleanup. Cancellation of running FFmpeg children
+and timeouts are not implemented. FFmpeg progress logs can interleave.
