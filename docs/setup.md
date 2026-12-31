@@ -125,3 +125,22 @@ can increase CPU and memory pressure; no speedup is promised.
 On failure, workers stop taking queued tasks. Tasks already assigned can finish,
 and all workers are joined before cleanup. Cancellation of running FFmpeg children
 and timeouts are not implemented. FFmpeg progress logs can interleave.
+
+## Coordinator progress
+
+The CLI arguments are unchanged. After splitting, each encoding job gets an
+in-memory coordinator. Whole-video encoding uses the same interface with one task.
+Logs include job/task IDs, local worker identities, and task transitions:
+
+```text
+PENDING → ASSIGNED → RUNNING → COMPLETED
+                         ↘ FAILED
+```
+
+The coordinator waits for successful task results before finalization. Job progress
+reports `FINALIZING` before merge/publication and `COMPLETED` only afterward.
+On failure, the job reports `FAILED` and active workers finish before cleanup.
+Identifiers remain stable for the lifetime of the job; they are not durable records
+or globally unique distributed identities. Splitting happens before task registration.
+
+`ctest --test-dir build --output-on-failure` now runs worker-pool and coordinator tests.
