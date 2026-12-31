@@ -1,6 +1,6 @@
 # Phase 3 — My coordinator and worker notes
 
-**Status:** implemented; review, user verification, and merge pending.
+**Status:** implemented and validated; PR review and merge pending.
 
 ## My interview explanation
 
@@ -99,6 +99,11 @@ snapshots, concurrent work, indexed result order, single finalization, task fail
 publication failure, and invalid result rejection. Existing worker-pool tests verify
 joining after failures. Media integration tests still exercise actual FFmpeg output,
 audio preservation, ordering, and failure cleanup.
+
+The user also ran the CLI on the thirty-second sample. It reported job completion
+and exit status `0`. ffprobe confirmed H.264 at 1280×720, 900 video frames, and
+thirty-second video and AAC audio streams. These metadata checks complement the
+automated tests; they are not a separate subjective playback assessment.
 
 ## Limits and tradeoffs
 

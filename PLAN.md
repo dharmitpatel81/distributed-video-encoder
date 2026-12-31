@@ -22,7 +22,7 @@ flowchart LR
     Merge --> Output[Final video]
 ```
 
-Use Linux, C++20, and CMake for the application, FFmpeg for media processing, gRPC and Protocol Buffers for communication, Docker for isolated worker environments, and GoogleTest for automated tests. Introduce Raft in Phase 10.
+Use Linux, C++20, and CMake for the application, FFmpeg for media processing, gRPC and Protocol Buffers for communication, Docker for isolated worker environments, and eventually GoogleTest for automated tests. Current tests use CTest to run C++ assertion-based checks and Python `unittest` for media integration; GoogleTest is not integrated yet. Introduce Raft in Phase 10.
 
 ## Development phases
 

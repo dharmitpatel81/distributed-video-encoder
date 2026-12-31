@@ -59,8 +59,11 @@ support hard links. Temporary files are cleaned up on normal completion and
 handled errors; forcefully terminating the client can leave temporary files.
 This step does not implement power-loss durability or cancellation handling.
 
-To review the code, read `main()` (arguments), `encode()` (conversion workflow),
-`run_ffmpeg()` (child process), then `TemporaryOutput` (scope-based cleanup).
+To review the current code, read `main()` (arguments), `encode()` and
+`encode_chunks()` (preparation and finalization), `Coordinator` in
+[coordinator.h](../src/coordinator.h) (job/task lifecycle), `FfmpegWorker`
+(task execution), `run_ffmpeg()` (child process), and `TemporaryOutput`
+(scope-based cleanup).
 
 ## Encode in chunks
 

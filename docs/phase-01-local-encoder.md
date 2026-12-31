@@ -170,6 +170,10 @@ Copied audio still needs to be compatible with the MP4 output container.
 
 ## Where the concepts appear in my code
 
+This table describes the Phase 1 implementation. Phase 3 later moved task execution
+into `FfmpegWorker` and job lifecycle management into `Coordinator`; see the
+[Phase 3 notes](phase-03-coordinator-workers.md) for the current responsibilities.
+
 | Code | Responsibility |
 | --- | --- |
 | `main()` | Handle help, parse options, call encoding, report exceptions |
