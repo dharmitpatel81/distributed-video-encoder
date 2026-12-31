@@ -1,4 +1,4 @@
-#include "chunk_workers.h"
+#include "coordinator.h"
 #include <syncstream>
 #include <algorithm>
 #include <charconv>
@@ -180,10 +180,29 @@ void run_ffmpeg(std::vector<std::string> arguments) {
     }
 }
 
+// Stateless adapter: shared by local threads, but each call uses its own arguments.
+class FfmpegWorker final : public encoding::Worker {
+public:
+    encoding::Result execute(const encoding::Assignment& task) override {
+        std::vector<std::string> arguments{
+            "ffmpeg", "-nostdin", "-n", "-i", task.input.string(),
+            "-map", "0:v:0", "-vf", task.scale_filter, "-c:v", task.encoder,
+            "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "medium"};
+        if (task.copy_audio) {
+            arguments.insert(arguments.end(), {"-map", "0:a:0?", "-c:a", "copy"});
+        } else {
+            arguments.insert(arguments.end(), {"-fps_mode", "passthrough"});
+        }
+        arguments.push_back(task.output.string());
+        run_ffmpeg(std::move(arguments));
+        return {task.id, task.output};
+    }
+};
+
 // Audio stays on its original continuous timeline instead of being cut and
 // concatenated at every video boundary. This avoids repeated audio packet offsets.
 void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
-                   const std::string& scale_filter, int seconds, const std::string& encoder, int threads) {
+                   const std::string& scale_filter, int seconds, const std::string& encoder, int threads, const fs::path& output) {
     const auto chunks_directory = temporary.directory() / "chunks";
     fs::create_directory(chunks_directory);
     run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
@@ -202,33 +221,34 @@ void encode_chunks(const fs::path& input, const TemporaryOutput& temporary,
     std::sort(chunks.begin(), chunks.end());
     if (chunks.empty()) throw std::runtime_error("Splitting produced no video chunks.");
 
-    run_chunk_workers(chunks.size(), threads, [&](std::size_t index) {
-        const std::string name = "part-" + std::to_string(index) + ".mp4";
-        std::osyncstream(std::cout) << "Encoding chunk " << index + 1 << " of " << chunks.size() << std::endl;
-        run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", chunks[index].string(),
-                    "-map", "0:v:0", "-vf", scale_filter, "-c:v", encoder,
-                    "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "medium",
-                    "-fps_mode", "passthrough",
-                    (temporary.directory() / name).string()});
-    });
-
-    // Workers have all joined successfully. Build playback order independently
-    // of completion order; each worker wrote a distinct indexed output file.
-    const auto list_path = temporary.directory() / "concat.txt";
-    std::ofstream list;
-    list.exceptions(std::ios::failbit | std::ios::badbit);
-    list.open(list_path);
+    std::vector<encoding::Assignment> assignments;
     for (std::size_t index = 0; index < chunks.size(); ++index) {
-        const std::string name = "part-" + std::to_string(index) + ".mp4";
-        // Only generated relative names enter the concat file, so user paths
-        // containing spaces or quotes never require concat-specific escaping.
-        list << "file '" << name << "'\n";
+        assignments.push_back({{}, index, chunks[index],
+            temporary.directory() / ("part-" + std::to_string(index) + ".mp4"),
+            scale_filter, encoder, false});
     }
-    list.close();  // Flush the complete ordered manifest before FFmpeg reads it.
-    run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-f", "concat", "-safe", "1",
-                "-i", list_path.string(), "-i", input.string(),
-                "-map", "0:v:0", "-map", "1:a:0?", "-c", "copy",
-                temporary.file().string()});
+    FfmpegWorker worker;
+    encoding::Coordinator coordinator(temporary.directory().filename().string(), std::move(assignments));
+    coordinator.run(worker, threads, [&](const std::vector<encoding::Result>& results) {
+        // Workers have all joined successfully. Build playback order independently
+        // of completion order; each worker wrote a distinct indexed output file.
+        const auto list_path = temporary.directory() / "concat.txt";
+        std::ofstream list;
+        list.exceptions(std::ios::failbit | std::ios::badbit);
+        list.open(list_path);
+        for (const auto& result : results) {
+            const std::string name = result.output.filename().string();
+            // Only generated relative names enter the concat file, so user paths
+            // containing spaces or quotes never require concat-specific escaping.
+            list << "file '" << name << "'\n";
+        }
+        list.close();  // Flush the complete ordered manifest before FFmpeg reads it.
+        run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-f", "concat", "-safe", "1",
+                    "-i", list_path.string(), "-i", input.string(),
+                    "-map", "0:v:0", "-map", "1:a:0?", "-c", "copy",
+                    temporary.file().string()});
+        fs::create_hard_link(temporary.file(), output);
+    });
 }
 
 void encode(const fs::path& input, const fs::path& output, Resolution resolution,
@@ -256,19 +276,18 @@ void encode(const fs::path& input, const fs::path& output, Resolution resolution
 
     TemporaryOutput temporary(output.parent_path());
     if (chunk_duration) {
-        encode_chunks(input, temporary, scale_filter, *chunk_duration, encoder, threads);
+        encode_chunks(input, temporary, scale_filter, *chunk_duration, encoder, threads, output);
     } else {
-        run_ffmpeg({"ffmpeg", "-nostdin", "-n", "-i", input.string(),
-                "-map", "0:v:0", "-map", "0:a:0?",
-                "-vf", scale_filter, "-c:v", encoder, "-pix_fmt", "yuv420p",
-                "-crf", "23", "-preset", "medium", "-c:a", "copy",
-                temporary.file().string()});
+        FfmpegWorker worker;
+        encoding::Coordinator coordinator(temporary.directory().filename().string(),
+            {{{}, 0, input, temporary.file(), scale_filter, encoder, true}});
+        coordinator.run(worker, 1, [&](const std::vector<encoding::Result>& results) {
+            // Publication is part of finalization and cannot overwrite a destination
+            // that appeared while encoding. The temporary name is cleaned up later.
+            fs::create_hard_link(results.front().output, output);
+        });
     }
 
-    // A hard link publishes the completed file atomically and fails if the target
-    // appeared during encoding. A normal rename could overwrite that new file.
-    // Cleanup removes the temporary name; the published file remains accessible.
-    fs::create_hard_link(temporary.file(), output);
     std::cout << "Encoded video saved to " << output << '\n';
 }
 }  // namespace

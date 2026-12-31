@@ -6,7 +6,7 @@ inputs, chunk ordering, subprocesses, and output publication.
 
 ## Current status
 
-**Phase 2 worker-pool implementation is available for review.** The encoder runs locally
+**Phase 3 is implemented and validated; PR review and merge are pending.** The encoder runs locally
 and supports sequential or concurrent chunk encoding. Networked workers and
 automatic retries are planned; the current application is not yet distributed.
 
@@ -61,6 +61,10 @@ Input video → Split video at keyframes → Encode chunks with bounded workers
             → Merge video in order + copy original audio → Publish final output
 ```
 
+After splitting, an in-process coordinator tracks indexed tasks and assigns them
+to local workers. Whole-video encoding uses one task. Task states and worker IDs
+appear in progress logs; finalization includes merging and output publication.
+
 Each job uses a private temporary directory. Handled failures stop processing and
 trigger cleanup; the requested output is published only after successful processing.
 
@@ -73,7 +77,8 @@ ctest --test-dir build --output-on-failure
 python3 tests/test_chunk_encoding.py
 ```
 
-The suite generates temporary sample media and checks output properties, audio
+CTest runs the C++ worker-pool and coordinator checks. The Python integration
+suite generates temporary sample media and checks output properties, audio
 preservation, CLI validation, overwrite protection, and cleanup after injected
 encoding and merge failures.
 
@@ -94,12 +99,14 @@ ffprobe -v error \
 
 ## Progress
 
+Checked phases have passed their implementation checks; merge status is noted above.
+
 - [x] Define the [architecture and development plan](PLAN.md).
 - [x] Document [setup, usage, and verification](docs/setup.md).
 - [x] Organize [phase-wise revision and interview notes](docs/README.md).
 - [x] Phase 1 — [C++ and FFmpeg local encoder](docs/phase-01-local-encoder.md).
-- [ ] Phase 2 — [Multithreaded encoder](docs/phase-02-multithreaded-encoder.md).
-- [ ] Phase 3 — [Coordinator and worker architecture](docs/phase-03-coordinator-workers.md).
+- [x] Phase 2 — [Multithreaded encoder](docs/phase-02-multithreaded-encoder.md).
+- [x] Phase 3 — [Coordinator and worker architecture](docs/phase-03-coordinator-workers.md).
 - [ ] Phase 4 — [gRPC communication](docs/phase-04-grpc-communication.md).
 - [ ] Phase 5 — [Multiple workers](docs/phase-05-multiple-workers.md).
 - [ ] Phase 6 — [Task scheduler](docs/phase-06-task-scheduler.md).

@@ -1,6 +1,6 @@
 # Phase 2 — My multithreaded encoder notes
 
-**Status:** implemented; review, user verification, and merge pending.
+**Status:** implemented, tested, and merged in PR #6.
 
 ## My interview explanation
 

@@ -17,8 +17,8 @@ These notes are written in first person for revision and interview practice. The
 | Phase | Notes | Status |
 | --- | --- | --- |
 | 1 | [C++ and FFmpeg local encoder](phase-01-local-encoder.md) | Implemented and validated on sample media |
-| 2 | [Multithreaded encoder](phase-02-multithreaded-encoder.md) | Implemented; review and user verification pending |
-| 3 | [Coordinator and worker architecture](phase-03-coordinator-workers.md) | Planned |
+| 2 | [Multithreaded encoder](phase-02-multithreaded-encoder.md) | Implemented, tested, and merged |
+| 3 | [Coordinator and worker architecture](phase-03-coordinator-workers.md) | Implemented and validated; PR review and merge pending |
 | 4 | [gRPC communication](phase-04-grpc-communication.md) | Planned |
 | 5 | [Multiple workers](phase-05-multiple-workers.md) | Planned |
 | 6 | [Task scheduler](phase-06-task-scheduler.md) | Planned |
