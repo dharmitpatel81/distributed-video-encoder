@@ -308,13 +308,14 @@ int main(int argc, char* argv[]) {
 #ifdef VIDEO_ENCODER_ENABLE_GRPC
         std::cout << "       video-client ping [--port 1..65535] (default: 50051)\n"
                   << "       video-client submit [--codec h264] [--resolution 360p|720p|1080p] [--chunk-duration seconds] [--port N]\n"
+                  << "       video-client upload <job-id> <input-path> [--port N]\n"
                   << "       video-client status <job-id> [--port N]\n"
                   << "Submit registers settings only (defaults: h264, 360p, 10 seconds).\n";
 #endif
         return 0;
     }
     const std::string_view command{argv[1]};
-    if (command == "ping" || command == "submit" || command == "status") {
+    if (command == "ping" || command == "submit" || command == "status" || command == "upload") {
 #ifdef VIDEO_ENCODER_ENABLE_GRPC
         return run_rpc_client(argc, argv);
 #else

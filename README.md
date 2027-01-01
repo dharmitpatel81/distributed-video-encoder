@@ -6,7 +6,7 @@ inputs, chunk ordering, subprocesses, and output publication.
 
 ## Current status
 
-**Phase 4 is in progress. Ping and the in-memory job registry passed verification in WSL.** The encoder runs locally
+**Phase 4 is in progress. Ping, job registration, status lookup and streaming uploads passed verification in WSL.** The encoder runs locally
 and supports sequential or concurrent chunk encoding. Networked workers and
 automatic retries are planned; the current application is not yet distributed.
 
@@ -93,8 +93,9 @@ ffprobe -v error \
 ## Optional gRPC job registry
 
 The localhost coordinator accepts encoding settings and returns a job ID.
-Jobs stay pending until media upload and execution are implemented. Restarting
-the server clears all jobs. Local encoding works without gRPC.
+Use `video-client upload JOB_ID input.mp4` to stream the input in 64 KiB blocks.
+A complete transfer sets the job to READY. Remote encoding is still pending.
+Stopping the server discards all jobs and their uploaded files. Local encoding works without gRPC.
 
 ```bash
 sudo apt install libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc pkg-config

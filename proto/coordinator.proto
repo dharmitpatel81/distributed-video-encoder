@@ -23,18 +23,34 @@ message GetJobStatusRequest {
 enum JobState {
   JOB_STATE_UNSPECIFIED = 0;
   PENDING = 1;
+  UPLOADING = 2;
+  READY = 3;
 }
 
-// Both operations return the same snapshot. No chunks exist before upload.
+message UploadMetadata {
+  string job_id = 1;
+  uint64 size_bytes = 2;
+}
+
+// Send metadata exactly once, followed by nonempty blocks of at most 64 KiB.
+message UploadRequest {
+  oneof payload {
+    UploadMetadata metadata = 1;
+    bytes data = 2;
+  }
+}
+
 message JobStatus {
   string job_id = 1;
   JobState state = 2;
   SubmitJobRequest settings = 3;
   uint32 completed_tasks = 4;
   uint32 total_tasks = 5;
+  uint64 input_bytes = 6;
 }
 
 service CoordinatorService {
+  rpc UploadVideo(stream UploadRequest) returns (JobStatus);
   rpc SubmitJob(SubmitJobRequest) returns (JobStatus);
   rpc GetJobStatus(GetJobStatusRequest) returns (JobStatus);
   rpc Ping(PingRequest) returns (PingResponse);

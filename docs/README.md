@@ -19,7 +19,7 @@ These notes are written in first person for revision and interview practice. The
 | 1 | [C++ and FFmpeg local encoder](phase-01-local-encoder.md) | Implemented and validated on sample media |
 | 2 | [Multithreaded encoder](phase-02-multithreaded-encoder.md) | Implemented, tested, and merged |
 | 3 | [Coordinator and worker architecture](phase-03-coordinator-workers.md) | Implemented, validated, and merged |
-| 4 | [gRPC communication](phase-04-grpc-communication.md) | Ping and job registry verified in WSL, streaming and execution pending |
+| 4 | [gRPC communication](phase-04-grpc-communication.md) | Client uploads verified in WSL. Remote execution and downloads pending. |
 | 5 | [Multiple workers](phase-05-multiple-workers.md) | Planned |
 | 6 | [Task scheduler](phase-06-task-scheduler.md) | Planned |
 | 7 | [Heartbeats](phase-07-heartbeats.md) | Planned |

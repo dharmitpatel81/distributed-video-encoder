@@ -1,5 +1,6 @@
 #include "rpc_client.h"
 #include "port.h"
+#include "upload.h"
 #include "coordinator.grpc.pb.h"
 
 #include <chrono>
@@ -26,11 +27,16 @@ int run_rpc_client(int argc, char* argv[]) {
         settings.set_chunk_duration_seconds(10);
         api::GetJobStatusRequest lookup;
         int first = 2;
-        if (command == "status") {
+        if (command == "status" || command == "upload") {
             if (argc < 3 || !*argv[2] || std::string_view(argv[2]).starts_with("--"))
-                throw std::invalid_argument("Expected status <job-id> [--port N]");
+                throw std::invalid_argument("Expected a job ID.");
             lookup.set_job_id(argv[2]);
             first = 3;
+            if (command == "upload") {
+                if (argc < 4 || !*argv[3] || std::string_view(argv[3]) == "--port")
+                    throw std::invalid_argument("Expected upload <job-id> <input-path> [--port N]");
+                first = 4;
+            }
         }
 
         std::string address = encoding::rpc::endpoint();
@@ -73,11 +79,17 @@ int run_rpc_client(int argc, char* argv[]) {
         }
 
         api::JobStatus job;
-        const auto status = command == "submit" ? stub->SubmitJob(&context, settings, &job)
-                                                : stub->GetJobStatus(&context, lookup, &job);
+        grpc::Status status;
+        if (command == "upload")
+            status = encoding::rpc::upload(*stub, lookup.job_id(), argv[3], job);
+        else if (command == "submit")
+            status = stub->SubmitJob(&context, settings, &job);
+        else
+            status = stub->GetJobStatus(&context, lookup, &job);
         if (!status.ok()) return report_error(command, status);
         std::cout << "Job ID: " << job.job_id() << "\nState: " << api::JobState_Name(job.state())
                   << "\nCompleted tasks: " << job.completed_tasks() << " of " << job.total_tasks()
+                  << "\nInput bytes: " << job.input_bytes()
                   << "\nCodec: " << job.settings().codec()
                   << "\nResolution: " << job.settings().resolution()
                   << "\nChunk duration: " << job.settings().chunk_duration_seconds() << " seconds\n";
