@@ -161,9 +161,18 @@ cmake --build build -j2
 Run `./build/video-coordinator` in one terminal and `./build/video-client ping`
 in another. Both default to localhost port 50051; `--port 50052` selects another
 port. The client has a three-second deadline and returns `1` on RPC failure.
-The server is Ping-only and does not yet manage encoding jobs over the network.
+While the server is running, register a job and query it from another invocation.
 
-With gRPC enabled, CTest also runs a separate-process Ping integration test.
+```bash
+./build/video-client submit --codec h264 --resolution 720p --chunk-duration 10
+./build/video-client status JOB_ID
+```
+
+Replace JOB_ID with the ID printed by submit. Both commands accept `--port N`.
+Submit defaults to H.264, 360p and 10 seconds. A pending job has zero tasks until
+media upload is implemented. All jobs disappear when the server stops.
+
+With gRPC enabled, CTest also runs in-process job checks and a separate-process CLI integration test.
 To return to a local-only configuration, use
 `cmake -S . -B build -DENABLE_GRPC=OFF` and rebuild. CMake caches this option.
 See [Phase 4 notes](phase-04-grpc-communication.md) for the full walkthrough.

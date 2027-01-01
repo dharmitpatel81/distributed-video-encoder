@@ -1,8 +1,7 @@
 # Phase 4 — My gRPC communication notes
 
-**Status:** first Ping step implemented, compiled, and verified in WSL.
-PR review and merge are pending; the full Phase 4 workflow remains incomplete.
-Video submission, streaming, remote workers, and remote job status are not implemented.
+**Status** — Ping merged in PR #8. I verified job submission and lookup in WSL. File transfer and remote
+execution remain future work.
 
 ## What I am learning
 
@@ -14,8 +13,7 @@ with `pong`. This proves connectivity, not that video jobs can run remotely.
 ## Contract, generated code, and implementation
 
 [coordinator.proto](../proto/coordinator.proto) defines the request, response, and
-service. `PingRequest` is empty. `PingResponse` contains a message string. The service
-has one unary RPC, which means one request and one response.
+service. `PingRequest` is empty. `PingResponse` contains a message string. Each of the three unary RPCs uses one request and one response.
 
 The `= 1` beside the response field is its wire identifier, not a default value.
 Field numbers should not be reused for different meanings once a protocol is in use.
@@ -35,12 +33,12 @@ video-client ping → generated stub → gRPC → Ping handler
 | File | Responsibility |
 | --- | --- |
 | `proto/coordinator.proto` | Shared message and RPC contract |
-| `src/rpc/coordinator_server.cpp` | Start server and implement Ping |
-| `src/rpc/ping_client.cpp` | Create channel/stub, set deadline, call Ping |
+| `src/rpc/coordinator_server.cpp` | Start the server and register the service |
+| `src/rpc/rpc_client.cpp` | Create the stub, set deadlines, and call Ping, SubmitJob or GetJobStatus |
 | `src/rpc/port.h` | Validate port and construct a loopback endpoint |
 | `tests/test_ping.py` | Start separate processes and verify connection behavior |
 
-`video-coordinator` is currently a connectivity demo. It does not yet host the
+`video-coordinator` stores job settings in memory. It does not yet host the
 Phase 3 encoding coordinator or expose its jobs.
 
 ## Why a deadline matters
@@ -93,7 +91,7 @@ ctest --test-dir build --output-on-failure
 python3 tests/test_chunk_encoding.py
 ```
 
-The Ping test waits for a readiness message, makes two requests, rejects invalid
+The separate-process test checks job submission and lookup too. It waits for a readiness message, makes two requests, rejects invalid
 arguments, then stops the server and checks that another request fails. It has a
 timeout and cleans up its server process. It requires permission to open local sockets.
 
@@ -110,17 +108,58 @@ reported gRPC status 14 (`UNAVAILABLE`), connection refused, and exit status `1`
 CTest then passed all three tests: `chunk-workers`, `coordinator`, and `grpc-ping`.
 This verifies the Ping milestone, not remote video processing.
 
+## Step 2 — How a job survives the client exiting
+
+I run `video-client submit --resolution 720p`. The client sends settings and exits
+after receiving a job ID. A second client process runs `video-client status JOB_ID`.
+It can find that job because the coordinator process still owns the data.
+
+In [job_service.h](../src/rpc/job_service.h), I use an unordered map keyed by job
+ID. A mutex protects both ID allocation and insertion. I also hold the lock while
+copying a status snapshot so other requests can safely access the registry.
+A random prefix helps distinguish server sessions. The counter makes IDs unique
+within a session. Restarting the server loses the records.
+
+The CLI supplies defaults of h264, 360p and 10 seconds. The service validates
+settings independently because another client could bypass my CLI. Invalid
+settings or an empty ID return INVALID_ARGUMENT (3). An unknown ID returns
+NOT_FOUND (5). PENDING with zero tasks means the job exists and has no video yet.
+
+Each submission creates a new job. If the response times out, I cannot assume the
+server did nothing. Retrying could register a duplicate. The registry currently
+has no persistence, expiry, or automatic retry handling.
+
+The [in-process test](../tests/test_job_service.cpp) passed using the generated
+stub and 12 concurrent submissions. It checked unique IDs, settings, initial
+progress and error codes. The separate-process test requires local sockets.
+
+### What I verified in WSL
+
+I submitted H.264 settings with a 720p resolution and a 10-second chunk target.
+A new client process retrieved the same settings using the returned ID. The job
+was PENDING with zero tasks because I had only submitted settings.
+
+An unknown ID returned gRPC status 5 (NOT_FOUND) and CLI exit status 1.
+After restarting the coordinator, the previously valid ID also returned NOT_FOUND.
+That showed me the difference between closing a client and restarting the server
+that owns the map.
+
+All four CTest checks passed in WSL. The grpc-ping test now covers submission and
+lookup across processes too. I checked restart behavior manually.
+
 ## My interview explanation
 
-> I defined a protobuf contract and generated C++ gRPC interfaces during the build.
-> I implemented a unary Ping service in a separate server executable and a client
-> command with a deadline. I kept this opt-in so local encoding does not require
-> gRPC. This is the first networking step, not yet distributed video encoding.
+> I started with Ping to check connectivity. Then I added two unary RPCs to
+> register job settings and read progress by ID. The server owns the registry,
+> so different clients can look up the same job. It only stores metadata today.
+> Uploading video and running the encoder are the next steps.
 
 ## Remaining Phase 4 work
 
 - [x] Verify live Ping in WSL.
-- [ ] Define actual job/task RPCs and error behavior.
+- [x] Implement SubmitJob and GetJobStatus with validation.
+- [x] Verify separate-process job commands in WSL.
+- [ ] Define worker task RPCs and error behavior.
 - [ ] Connect the server to coordinator state.
 - [ ] Transfer media in bounded streaming messages.
 - [ ] Run a separate worker without shared filesystem access.

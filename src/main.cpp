@@ -1,5 +1,5 @@
 #ifdef VIDEO_ENCODER_ENABLE_GRPC
-#include "rpc/ping_client.h"
+#include "rpc/rpc_client.h"
 #endif
 #include "coordinator.h"
 #include <syncstream>
@@ -306,15 +306,19 @@ int main(int argc, char* argv[]) {
                   << "Copies audio when present.\n"
                   << "The output directory must exist; existing files are never overwritten.\n";
 #ifdef VIDEO_ENCODER_ENABLE_GRPC
-        std::cout << "       video-client ping [--port 1..65535] (default: 50051)\n";
+        std::cout << "       video-client ping [--port 1..65535] (default: 50051)\n"
+                  << "       video-client submit [--codec h264] [--resolution 360p|720p|1080p] [--chunk-duration seconds] [--port N]\n"
+                  << "       video-client status <job-id> [--port N]\n"
+                  << "Submit registers settings only (defaults: h264, 360p, 10 seconds).\n";
 #endif
         return 0;
     }
-    if (std::string_view{argv[1]} == "ping") {
+    const std::string_view command{argv[1]};
+    if (command == "ping" || command == "submit" || command == "status") {
 #ifdef VIDEO_ENCODER_ENABLE_GRPC
-        return ping_coordinator(argc, argv);
+        return run_rpc_client(argc, argv);
 #else
-        std::cerr << "Ping requires a build configured with -DENABLE_GRPC=ON.\n";
+        std::cerr << "This command requires a build configured with -DENABLE_GRPC=ON.\n";
         return 1;
 #endif
     }

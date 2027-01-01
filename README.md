@@ -6,7 +6,7 @@ inputs, chunk ordering, subprocesses, and output publication.
 
 ## Current status
 
-**Phase 3 is merged. Phase 4 Ping is implemented and verified in WSL; the full RPC workflow is pending.** The encoder runs locally
+**Phase 4 is in progress. Ping and the in-memory job registry passed verification in WSL.** The encoder runs locally
 and supports sequential or concurrent chunk encoding. Networked workers and
 automatic retries are planned; the current application is not yet distributed.
 
@@ -90,11 +90,11 @@ ffprobe -v error \
   -of json output/result.mp4
 ```
 
-## Optional gRPC Ping demo
+## Optional gRPC job registry
 
-The first Phase 4 step adds a separate localhost server and a Ping command.
-It does not submit encoding jobs or transfer video yet. Local encoding remains
-available without these dependencies.
+The localhost coordinator accepts encoding settings and returns a job ID.
+Jobs stay pending until media upload and execution are implemented. Restarting
+the server clears all jobs. Local encoding works without gRPC.
 
 ```bash
 sudo apt install libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc pkg-config
@@ -104,7 +104,8 @@ cmake --build build -j2
 
 Start `./build/video-coordinator` in one terminal, then run
 `./build/video-client ping` in another. Expected reply: `pong`.
-Stop the server with Ctrl+C. Run `ctest --test-dir build --output-on-failure` to
+Run `./build/video-client submit --resolution 720p` and copy the printed ID into
+`./build/video-client status <job-id>`. Stop the server with Ctrl+C. Run `ctest --test-dir build --output-on-failure` to
 check the connection automatically; this requires permission to open localhost sockets.
 
 See the [Phase 4 notes](docs/phase-04-grpc-communication.md) for deadlines,
