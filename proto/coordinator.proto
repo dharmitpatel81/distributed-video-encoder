@@ -10,6 +10,32 @@ message PingResponse {
   string message = 1;
 }
 
+message SubmitJobRequest {
+  string codec = 1;
+  string resolution = 2;
+  uint32 chunk_duration_seconds = 3;
+}
+
+message GetJobStatusRequest {
+  string job_id = 1;
+}
+
+enum JobState {
+  JOB_STATE_UNSPECIFIED = 0;
+  PENDING = 1;
+}
+
+// Both operations return the same snapshot. No chunks exist before upload.
+message JobStatus {
+  string job_id = 1;
+  JobState state = 2;
+  SubmitJobRequest settings = 3;
+  uint32 completed_tasks = 4;
+  uint32 total_tasks = 5;
+}
+
 service CoordinatorService {
+  rpc SubmitJob(SubmitJobRequest) returns (JobStatus);
+  rpc GetJobStatus(GetJobStatusRequest) returns (JobStatus);
   rpc Ping(PingRequest) returns (PingResponse);
 }

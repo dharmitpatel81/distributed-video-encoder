@@ -30,6 +30,31 @@ def main():
             )
             if result.returncode != 0 or 'replied: pong' not in result.stdout:
                 raise RuntimeError(f'Ping failed: {result.stdout} {result.stderr}')
+        # Each invocation is a new process. The server must retain both jobs.
+        def call(*args, expected=0):
+            reply = subprocess.run(
+                [client_path, *args, '--port', port],
+                capture_output=True, text=True, timeout=5,
+            )
+            if reply.returncode != expected:
+                raise RuntimeError(f'{args}: {reply.stdout} {reply.stderr}')
+            return reply.stdout if expected == 0 else reply.stderr
+
+        first = call('submit', '--resolution', '720p', '--chunk-duration', '6')
+        second = call('submit')
+        if 'Resolution: 720p' not in first or 'Chunk duration: 6 seconds' not in first:
+            raise RuntimeError(first)
+        if 'Resolution: 360p' not in second or 'Chunk duration: 10 seconds' not in second:
+            raise RuntimeError(second)
+        for submission in (first, second):
+            job_id = submission.splitlines()[0].removeprefix('Job ID: ')
+            if 'State: PENDING' not in submission or call('status', job_id) != submission:
+                raise RuntimeError(f'Incorrect job snapshot: {submission}')
+        if 'gRPC status 5' not in call('status', 'missing', expected=1):
+            raise RuntimeError('Expected NOT_FOUND')
+        if 'gRPC status 3' not in call('submit', '--codec', 'av1', expected=1):
+            raise RuntimeError('Expected INVALID_ARGUMENT')
+
         for arguments in (
             ['--port', '0'], ['--port', '65536'], ['--port', 'abc'],
             ['--port'], ['--unknown', '1'],
@@ -55,7 +80,7 @@ def main():
     )
     if result.returncode != 1 or 'Ping failed' not in result.stderr:
         raise RuntimeError('Unavailable coordinator was not reported as a failure')
-    print('Passed: separate-process Ping, argument validation, unavailable server.')
+    print('Passed: separate-process Ping, job submission and lookup, argument validation, unavailable server.')
 
 
 if __name__ == '__main__':
