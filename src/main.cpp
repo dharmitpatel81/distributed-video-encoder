@@ -1,3 +1,6 @@
+#ifdef VIDEO_ENCODER_ENABLE_GRPC
+#include "rpc/ping_client.h"
+#endif
 #include "coordinator.h"
 #include <syncstream>
 #include <algorithm>
@@ -302,7 +305,18 @@ int main(int argc, char* argv[]) {
                   << "Codec: h264 (default and currently the only supported codec).\n"
                   << "Copies audio when present.\n"
                   << "The output directory must exist; existing files are never overwritten.\n";
+#ifdef VIDEO_ENCODER_ENABLE_GRPC
+        std::cout << "       video-client ping [--port 1..65535] (default: 50051)\n";
+#endif
         return 0;
+    }
+    if (std::string_view{argv[1]} == "ping") {
+#ifdef VIDEO_ENCODER_ENABLE_GRPC
+        return ping_coordinator(argc, argv);
+#else
+        std::cerr << "Ping requires a build configured with -DENABLE_GRPC=ON.\n";
+        return 1;
+#endif
     }
     if (std::string_view{argv[1]} != "encode") {
         std::cerr << "Unknown command. Run video-client --help for usage.\n";

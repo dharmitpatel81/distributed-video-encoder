@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package videoencoder.v1;
+
+// Ping only verifies connectivity; it does not submit work or inspect job state.
+message PingRequest {}
+
+message PingResponse {
+  // Field numbers are wire identifiers. Do not reuse them for different meanings.
+  string message = 1;
+}
+
+service CoordinatorService {
+  rpc Ping(PingRequest) returns (PingResponse);
+}

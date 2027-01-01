@@ -147,3 +147,23 @@ Identifiers remain stable for the lifetime of the job; they are not durable reco
 or globally unique distributed identities. Splitting happens before task registration.
 
 `ctest --test-dir build --output-on-failure` now runs worker-pool and coordinator tests.
+
+## Optional gRPC connection check
+
+Install `libgrpc++-dev`, `libprotobuf-dev`, `protobuf-compiler`,
+`protobuf-compiler-grpc`, and `pkg-config` using apt. Configure and build with:
+
+```bash
+cmake -S . -B build -DENABLE_GRPC=ON
+cmake --build build -j2
+```
+
+Run `./build/video-coordinator` in one terminal and `./build/video-client ping`
+in another. Both default to localhost port 50051; `--port 50052` selects another
+port. The client has a three-second deadline and returns `1` on RPC failure.
+The server is Ping-only and does not yet manage encoding jobs over the network.
+
+With gRPC enabled, CTest also runs a separate-process Ping integration test.
+To return to a local-only configuration, use
+`cmake -S . -B build -DENABLE_GRPC=OFF` and rebuild. CMake caches this option.
+See [Phase 4 notes](phase-04-grpc-communication.md) for the full walkthrough.
