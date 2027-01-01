@@ -33,3 +33,45 @@ if(BUILD_TESTING)
     add_test(NAME coordinator COMMAND test-coordinator)
     set_tests_properties(coordinator PROPERTIES TIMEOUT 15)
 endif()
+
+# Local encoding remains buildable without networking dependencies. Generated
+# protocol files live in the build tree, not in source control.
+option(ENABLE_GRPC "Build the local gRPC Ping client and coordinator" OFF)
+if(ENABLE_GRPC)
+    find_package(Protobuf REQUIRED)
+    find_package(gRPC CONFIG REQUIRED)
+    set(PROTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/proto")
+    set(GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    file(MAKE_DIRECTORY "${GENERATED_DIR}")
+    add_custom_command(
+        OUTPUT "${GENERATED_DIR}/coordinator.pb.cc"
+               "${GENERATED_DIR}/coordinator.pb.h"
+               "${GENERATED_DIR}/coordinator.grpc.pb.cc"
+               "${GENERATED_DIR}/coordinator.grpc.pb.h"
+        COMMAND protobuf::protoc
+        ARGS --proto_path=${PROTO_DIR} --cpp_out=${GENERATED_DIR}
+             --grpc_out=${GENERATED_DIR}
+             --plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin>
+             "${PROTO_DIR}/coordinator.proto"
+        DEPENDS "${PROTO_DIR}/coordinator.proto"
+                protobuf::protoc gRPC::grpc_cpp_plugin
+        VERBATIM)
+    add_library(coordinator-protocol
+        "${GENERATED_DIR}/coordinator.pb.cc"
+        "${GENERATED_DIR}/coordinator.grpc.pb.cc")
+    target_include_directories(coordinator-protocol PUBLIC "${GENERATED_DIR}")
+    target_link_libraries(coordinator-protocol PUBLIC protobuf::libprotobuf gRPC::grpc++)
+    target_sources(video-client PRIVATE src/rpc/ping_client.cpp)
+    target_compile_definitions(video-client PRIVATE VIDEO_ENCODER_ENABLE_GRPC)
+    target_link_libraries(video-client PRIVATE coordinator-protocol)
+    add_executable(video-coordinator src/rpc/coordinator_server.cpp)
+    target_compile_features(video-coordinator PRIVATE cxx_std_20)
+    target_link_libraries(video-coordinator PRIVATE coordinator-protocol)
+    if(BUILD_TESTING)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_test(NAME grpc-ping COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ping.py"
+            $<TARGET_FILE:video-coordinator> $<TARGET_FILE:video-client>)
+        set_tests_properties(grpc-ping PROPERTIES TIMEOUT 20)
+    endif()
+endif()

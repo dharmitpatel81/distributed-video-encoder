@@ -1,6 +1,6 @@
 # Phase 3 — My coordinator and worker notes
 
-**Status:** implemented and validated; PR review and merge pending.
+**Status:** implemented, validated, and merged in PR #7.
 
 ## My interview explanation
 
