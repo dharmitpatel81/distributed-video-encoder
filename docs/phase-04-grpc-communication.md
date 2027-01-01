@@ -1,7 +1,6 @@
 # Phase 4 — My gRPC communication notes
 
-**Status** — Ping merged in PR #8. I verified job submission and lookup in WSL. File transfer and remote
-execution remain future work.
+**Status** — Ping merged in PR #8. I verified job submission and lookup in WSL. I also verified streaming uploads in WSL. Remote execution and downloads remain pending.
 
 ## What I am learning
 
@@ -34,7 +33,7 @@ video-client ping → generated stub → gRPC → Ping handler
 | --- | --- |
 | `proto/coordinator.proto` | Shared message and RPC contract |
 | `src/rpc/coordinator_server.cpp` | Start the server and register the service |
-| `src/rpc/rpc_client.cpp` | Create the stub, set deadlines, and call Ping, SubmitJob or GetJobStatus |
+| `src/rpc/rpc_client.cpp` | Create the stub, set deadlines, and dispatch CLI commands |
 | `src/rpc/port.h` | Validate port and construct a loopback endpoint |
 | `tests/test_ping.py` | Start separate processes and verify connection behavior |
 
@@ -44,7 +43,7 @@ Phase 3 encoding coordinator or expose its jobs.
 ## Why a deadline matters
 
 A separate process can be unavailable or stop responding. The client sets a
-three-second RPC deadline so it cannot wait indefinitely. An RPC error is printed
+three-second unary RPC deadline so it cannot wait indefinitely. An RPC error is printed
 with its gRPC status code and message, and the CLI returns `1`.
 The call may fail before the deadline, for example when the server is unreachable.
 Success prints the reply and returns `0`.
@@ -147,12 +146,58 @@ that owns the map.
 All four CTest checks passed in WSL. The grpc-ping test now covers submission and
 lookup across processes too. I checked restart behavior manually.
 
+## Step 3 — Streaming an input
+
+I submit settings first and give the returned job ID to the upload command.
+The client sends one metadata message containing the ID and file size. It then
+sends binary blocks of up to 64 KiB. The protobuf `oneof` lets each message carry
+either metadata or data. After the last block, I finish writing and wait for one
+job status response. This is a client-streaming RPC.
+
+A transfer block is just bytes. A ten-second video chunk needs a suitable decoding
+boundary. I can transfer an MP4 without splitting or decoding its video.
+
+The [client](../src/rpc/upload.h) reuses a buffer and sends only the bytes actually
+read. The [service](../src/rpc/job_service.h) claims PENDING → UPLOADING under a
+mutex. Releasing it before reading the stream lets other jobs make progress.
+A competing upload gets FAILED_PRECONDITION (9).
+
+I write to an anonymous temporary file. On success I check the declared size,
+flush and rewind the file, then attach it to the job and set READY under the lock.
+On failure the file closes and a scope guard restores PENDING. A failed response
+can race with a completed upload, so I check status before trying again.
+
+READY means the declared bytes arrived. I still need media validation and worker
+execution. The server retains one open temporary file per ready job until shutdown.
+There is no quota, expiry, resume support or persistence yet. The 30-minute upload
+deadline is a client limit. Application blocks are bounded but total storage grows
+with uploaded data.
+
+See [upload commands](setup.md#optional-grpc-connection-check). The in-process
+test covers malformed streams, interruption, competing uploads, retries and a
+byte-for-byte comparison including a short final block. The separate-process test
+also exercises the CLI and requires localhost sockets.
+
+### How I checked the upload
+
+I submitted a job and saw PENDING with zero input bytes. After uploading my sample,
+I ran the status command in a separate process. The job was READY and reported
+3,354,710 bytes, matching the file size from `stat`. The client handled 51 full
+64 KiB blocks and one final block of 12,374 bytes. The task count stayed at zero
+because the coordinator has yet to split the video for encoding.
+
+Matching sizes alone cannot prove the contents match. The in-process test compared
+every stored byte with its generated input. It also covered interruption, retry and
+competing uploads. The separate-process test verified that a second upload to a
+READY job returns FAILED_PRECONDITION (9). All four CTest checks passed in WSL.
+
 ## My interview explanation
 
 > I started with Ping to check connectivity. Then I added two unary RPCs to
 > register job settings and read progress by ID. The server owns the registry,
-> so different clients can look up the same job. It only stores metadata today.
-> Uploading video and running the encoder are the next steps.
+> so different clients can look up the same job. I added client-side streaming
+> to upload files with bounded buffering. The server exposes a complete input
+> only after checking the size. Remote execution is still pending.
 
 ## Remaining Phase 4 work
 
@@ -161,7 +206,9 @@ lookup across processes too. I checked restart behavior manually.
 - [x] Verify separate-process job commands in WSL.
 - [ ] Define worker task RPCs and error behavior.
 - [ ] Connect the server to coordinator state.
-- [ ] Transfer media in bounded streaming messages.
+- [x] Implement client-to-coordinator uploads in bounded messages.
+- [x] Verify separate-process uploads in WSL.
+- [ ] Stream worker inputs, worker results and final downloads.
 - [ ] Run a separate worker without shared filesystem access.
 - [ ] Submit a job and retrieve the final video through the client.
 

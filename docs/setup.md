@@ -160,7 +160,7 @@ cmake --build build -j2
 
 Run `./build/video-coordinator` in one terminal and `./build/video-client ping`
 in another. Both default to localhost port 50051; `--port 50052` selects another
-port. The client has a three-second deadline and returns `1` on RPC failure.
+port. Unary calls have a three-second deadline and the CLI returns `1` on RPC failure.
 While the server is running, register a job and query it from another invocation.
 
 ```bash
@@ -169,8 +169,21 @@ While the server is running, register a job and query it from another invocation
 ```
 
 Replace JOB_ID with the ID printed by submit. Both commands accept `--port N`.
-Submit defaults to H.264, 360p and 10 seconds. A pending job has zero tasks until
-media upload is implemented. All jobs disappear when the server stops.
+Submit defaults to H.264, 360p and 10 seconds. The job starts PENDING with zero tasks.
+
+Keep the same coordinator running. Replace JOB_ID with the submitted ID.
+
+```bash
+./build/video-client upload JOB_ID tmp/split-demo/source.mp4
+./build/video-client status JOB_ID
+stat -c %s tmp/split-demo/source.mp4
+```
+
+Expect READY with zero tasks and an input byte count matching stat. Paths with
+spaces need quotes. Upload accepts `--port N` after the file path and has a
+30-minute deadline. Repeat uploads to a READY job fail with gRPC status 9.
+After interruption, check status before retrying. Retry from the beginning only
+when PENDING. Stopping the server discards jobs and temporary inputs.
 
 With gRPC enabled, CTest also runs in-process job checks and a separate-process CLI integration test.
 To return to a local-only configuration, use

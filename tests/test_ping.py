@@ -1,8 +1,10 @@
 """Exercise real client/server processes, including unavailable-server behavior."""
 
+from pathlib import Path
 import selectors
 import subprocess
 import sys
+import tempfile
 
 
 def main():
@@ -50,6 +52,17 @@ def main():
             job_id = submission.splitlines()[0].removeprefix('Job ID: ')
             if 'State: PENDING' not in submission or call('status', job_id) != submission:
                 raise RuntimeError(f'Incorrect job snapshot: {submission}')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'binary input.mp4'
+            path.write_bytes(bytes(range(256)) * 512 + b'end')
+            ready = call('upload', job_id, str(path))
+            if 'State: READY' not in ready or 'Input bytes: 131075' not in ready:
+                raise RuntimeError(ready)
+            if call('status', job_id) != ready:
+                raise RuntimeError('Upload state was not retained')
+            if 'gRPC status 9' not in call('upload', job_id, str(path), expected=1):
+                raise RuntimeError('Expected duplicate upload rejection')
+
         if 'gRPC status 5' not in call('status', 'missing', expected=1):
             raise RuntimeError('Expected NOT_FOUND')
         if 'gRPC status 3' not in call('submit', '--codec', 'av1', expected=1):
